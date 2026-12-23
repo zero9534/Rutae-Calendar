@@ -726,6 +726,19 @@
   background: #dcfce7;
 }
 
+.session-star-btn {
+  font-size: 11px;
+  cursor: pointer;
+  color: #cbd5e1;
+  transition: color 0.12s, transform 0.12s;
+}
+.session-star-btn:hover {
+  transform: scale(1.15);
+}
+.session-star-btn.main {
+  color: #f59e0b;
+}
+    
     .section-unified-title {
       font-size: 15px;
       font-weight: 800;
@@ -4337,7 +4350,7 @@ if (pendingDeleteTimelineId) {
     }
   </script>
 <script>
-  /* ==================== 리방(멀티 세션) 관리 로직 ==================== */
+  /* ==================== 리방(멀티 세션 + 대표 멘트 선택) 관리 로직 ==================== */
   let currentSessionIdx = 0;
 
   function ensureSessions(dateStr) {
@@ -4347,6 +4360,8 @@ if (pendingDeleteTimelineId) {
     const day = archiveData[dateStr];
     if (!Array.isArray(day.sessions) || day.sessions.length === 0) {
       day.sessions = [{
+        repBadge: day.repBadge || '',
+        isMainRep: true,
         streamOn: day.streamOn || '',
         streamOff: day.streamOff || '',
         streamOffIsNextDay: !!day.streamOffIsNextDay,
@@ -4355,22 +4370,41 @@ if (pendingDeleteTimelineId) {
         timelines: Array.isArray(day.timelines) ? day.timelines : []
       }];
     }
+    // 혹시 이전 버전 데이터에 isMainRep / repBadge 필드가 없는 경우 보정
+    if (!day.sessions.some(s => s.isMainRep)) {
+      day.sessions[0].isMainRep = true;
+    }
+    if (typeof day.sessions[0].repBadge === 'undefined') {
+      day.sessions[0].repBadge = day.repBadge || '';
+    }
     if (currentSessionIdx >= day.sessions.length) {
       currentSessionIdx = 0;
     }
     return day.sessions;
   }
 
+  function applyMainRepBadge(dateStr) {
+    const day = archiveData[dateStr];
+    if (!day || !Array.isArray(day.sessions)) return;
+    const mainSession = day.sessions.find(s => s.isMainRep) || day.sessions[0];
+    day.repBadge = mainSession ? (mainSession.repBadge || '') : '';
+  }
+
   function syncActiveSessionToDay(dateStr) {
     const day = archiveData[dateStr];
     if (!day || !Array.isArray(day.sessions) || !day.sessions[currentSessionIdx]) return;
     const s = day.sessions[currentSessionIdx];
+    const repInput = document.getElementById('repBadgeInput');
+    if (repInput) {
+      s.repBadge = repInput.value.trim();
+    }
     s.streamOn = day.streamOn || '';
     s.streamOff = day.streamOff || '';
     s.streamOffIsNextDay = !!day.streamOffIsNextDay;
     s.chzzkLink = day.chzzkLink || '';
     s.records = Array.isArray(day.records) ? day.records : [];
     s.timelines = Array.isArray(day.timelines) ? day.timelines : [];
+    applyMainRepBadge(dateStr);
   }
 
   function loadSessionToDay(dateStr, idx) {
@@ -4378,12 +4412,32 @@ if (pendingDeleteTimelineId) {
     const day = archiveData[dateStr];
     currentSessionIdx = Math.max(0, Math.min(idx, sessions.length - 1));
     const s = sessions[currentSessionIdx];
+
     day.streamOn = s.streamOn || '';
     day.streamOff = s.streamOff || '';
     day.streamOffIsNextDay = !!s.streamOffIsNextDay;
     day.chzzkLink = s.chzzkLink || '';
     day.records = Array.isArray(s.records) ? s.records : [];
     day.timelines = Array.isArray(s.timelines) ? s.timelines : [];
+    applyMainRepBadge(dateStr);
+  }
+
+  function syncRepInputWithCurrentSession() {
+    if (!selectedDateStr) return;
+    const sessions = ensureSessions(selectedDateStr);
+    const s = sessions[currentSessionIdx];
+    const repInput = document.getElementById('repBadgeInput');
+    if (!repInput || !s) return;
+
+    repInput.value = s.repBadge || '';
+    if (typeof autoResizeRepInput === 'function') autoResizeRepInput();
+    if (s.repBadge && s.repBadge.trim()) {
+      repInput.readOnly = true;
+      repInput.classList.add('saved-locked');
+    } else {
+      repInput.readOnly = false;
+      repInput.classList.remove('saved-locked');
+    }
   }
 
   function renderSessionTabs() {
@@ -4392,12 +4446,33 @@ if (pendingDeleteTimelineId) {
     const sessions = ensureSessions(selectedDateStr);
     bar.innerHTML = '';
 
-    sessions.forEach((_, idx) => {
+    sessions.forEach((s, idx) => {
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'session-tab-btn' + (idx === currentSessionIdx ? ' active' : '');
       const label = idx === 0 ? '1부 (본방)' : `${idx + 1}부 (리방)`;
-      btn.innerHTML = `<span>${label}</span>`;
+
+      // ⭐ 달력 대표 멘트 지정 별표 버튼
+      const star = document.createElement('i');
+      star.className = 'fa-solid fa-star session-star-btn' + (s.isMainRep ? ' main' : '');
+      star.title = s.isMainRep ? '현재 달력 대표 멘트로 표시 중' : '클릭하면 이 부의 대표 멘트가 달력에 표시됩니다';
+      star.addEventListener('click', (e) => {
+        e.stopPropagation();
+        syncActiveSessionToDay(selectedDateStr);
+        sessions.forEach((item, i) => {
+          item.isMainRep = (i === idx);
+        });
+        applyMainRepBadge(selectedDateStr);
+        saveStorage();
+        if (typeof renderCalendar === 'function') renderCalendar();
+        renderSessionTabs();
+        if (typeof showToast === 'function') showToast(`⭐ ${label} 대표 멘트가 달력에 표시됩니다!`);
+      });
+      btn.appendChild(star);
+
+      const textSpan = document.createElement('span');
+      textSpan.textContent = label;
+      btn.appendChild(textSpan);
 
       if (idx > 0) {
         const del = document.createElement('i');
@@ -4406,10 +4481,14 @@ if (pendingDeleteTimelineId) {
         del.addEventListener('click', (e) => {
           e.stopPropagation();
           if (!confirm(`${label} 기록을 삭제할까요?`)) return;
+          const wasMain = !!sessions[idx].isMainRep;
           sessions.splice(idx, 1);
+          if (wasMain && sessions[0]) sessions[0].isMainRep = true;
           loadSessionToDay(selectedDateStr, Math.max(0, currentSessionIdx - 1));
+          applyMainRepBadge(selectedDateStr);
           saveStorage();
           if (typeof renderDayDetail === 'function') renderDayDetail();
+          if (typeof renderCalendar === 'function') renderCalendar();
           renderSessionTabs();
         });
         btn.appendChild(del);
@@ -4432,6 +4511,8 @@ if (pendingDeleteTimelineId) {
     addBtn.addEventListener('click', () => {
       syncActiveSessionToDay(selectedDateStr);
       sessions.push({
+        repBadge: '',
+        isMainRep: false,
         streamOn: '',
         streamOff: '',
         streamOffIsNextDay: false,
@@ -4448,7 +4529,7 @@ if (pendingDeleteTimelineId) {
     bar.appendChild(addBtn);
   }
 
-  // 기존 saveStorage, renderDayDetail 래핑 (원본 코드 수정 없이 자동 동기화)
+  // 기존 saveStorage, renderDayDetail, shiftDay 래핑
   (function hookSessionLogic() {
     if (typeof window.saveStorage === 'function' && !window.saveStorage._sessionHooked) {
       const origSave = window.saveStorage;
@@ -4466,6 +4547,7 @@ if (pendingDeleteTimelineId) {
       const origRender = window.renderDayDetail;
       const wrappedRender = function() {
         const res = origRender.apply(this, arguments);
+        syncRepInputWithCurrentSession();
         renderSessionTabs();
         return res;
       };
