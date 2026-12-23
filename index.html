@@ -670,6 +670,62 @@
       letter-spacing: -0.3px;
     }
 
+    /* 리방 세션 탭 바 */
+.session-tabs-bar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: -6px;
+  margin-bottom: 2px;
+}
+.session-tab-btn {
+  background: #ffffff;
+  color: #4b5563;
+  border: 1.5px solid var(--border-color);
+  border-radius: 9999px;
+  padding: 5px 14px;
+  font-size: 12.5px;
+  font-weight: 800;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  transition: all 0.12s;
+}
+.session-tab-btn:hover {
+  background: #f0fdf4;
+  color: #276749;
+}
+.session-tab-btn.active {
+  background: #38a169;
+  color: #ffffff;
+  border-color: #2f855a;
+}
+.session-tab-del {
+  font-size: 11px;
+  opacity: 0.8;
+  margin-left: 2px;
+}
+.session-tab-del:hover {
+  opacity: 1;
+  color: #fee2e2;
+}
+.session-add-btn {
+  background: #f0fdf4;
+  color: #166534;
+  border: 1.5px dashed #81c784;
+  border-radius: 9999px;
+  padding: 5px 12px;
+  font-size: 12px;
+  font-weight: 900;
+  cursor: pointer;
+}
+.session-add-btn:hover {
+  background: #dcfce7;
+}
+
     .section-unified-title {
       font-size: 15px;
       font-weight: 800;
@@ -1926,6 +1982,7 @@
             <div class="detail-date-badge" id="detailDateDisplay">1일 일요일</div>
             <button class="nav-arrow-btn" id="nextDayBtn" title="다음 날짜"><i class="fa-solid fa-chevron-right"></i></button>
           </div>
+          <div id="sessionTabsBar" class="session-tabs-bar"></div>
 
 <div class="rep-card">
             <div class="rep-left-group">
@@ -4279,5 +4336,157 @@ if (pendingDeleteTimelineId) {
         .replace(/'/g, '&#039;');
     }
   </script>
+<script>
+  /* ==================== 리방(멀티 세션) 관리 로직 ==================== */
+  let currentSessionIdx = 0;
+
+  function ensureSessions(dateStr) {
+    if (!archiveData[dateStr]) {
+      archiveData[dateStr] = { repBadge: '', chzzkLink: '', records: [], timelines: [] };
+    }
+    const day = archiveData[dateStr];
+    if (!Array.isArray(day.sessions) || day.sessions.length === 0) {
+      day.sessions = [{
+        streamOn: day.streamOn || '',
+        streamOff: day.streamOff || '',
+        streamOffIsNextDay: !!day.streamOffIsNextDay,
+        chzzkLink: day.chzzkLink || '',
+        records: Array.isArray(day.records) ? day.records : [],
+        timelines: Array.isArray(day.timelines) ? day.timelines : []
+      }];
+    }
+    if (currentSessionIdx >= day.sessions.length) {
+      currentSessionIdx = 0;
+    }
+    return day.sessions;
+  }
+
+  function syncActiveSessionToDay(dateStr) {
+    const day = archiveData[dateStr];
+    if (!day || !Array.isArray(day.sessions) || !day.sessions[currentSessionIdx]) return;
+    const s = day.sessions[currentSessionIdx];
+    s.streamOn = day.streamOn || '';
+    s.streamOff = day.streamOff || '';
+    s.streamOffIsNextDay = !!day.streamOffIsNextDay;
+    s.chzzkLink = day.chzzkLink || '';
+    s.records = Array.isArray(day.records) ? day.records : [];
+    s.timelines = Array.isArray(day.timelines) ? day.timelines : [];
+  }
+
+  function loadSessionToDay(dateStr, idx) {
+    const sessions = ensureSessions(dateStr);
+    const day = archiveData[dateStr];
+    currentSessionIdx = Math.max(0, Math.min(idx, sessions.length - 1));
+    const s = sessions[currentSessionIdx];
+    day.streamOn = s.streamOn || '';
+    day.streamOff = s.streamOff || '';
+    day.streamOffIsNextDay = !!s.streamOffIsNextDay;
+    day.chzzkLink = s.chzzkLink || '';
+    day.records = Array.isArray(s.records) ? s.records : [];
+    day.timelines = Array.isArray(s.timelines) ? s.timelines : [];
+  }
+
+  function renderSessionTabs() {
+    const bar = document.getElementById('sessionTabsBar');
+    if (!bar || !selectedDateStr) return;
+    const sessions = ensureSessions(selectedDateStr);
+    bar.innerHTML = '';
+
+    sessions.forEach((_, idx) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'session-tab-btn' + (idx === currentSessionIdx ? ' active' : '');
+      const label = idx === 0 ? '1부 (본방)' : `${idx + 1}부 (리방)`;
+      btn.innerHTML = `<span>${label}</span>`;
+
+      if (idx > 0) {
+        const del = document.createElement('i');
+        del.className = 'fa-solid fa-xmark session-tab-del';
+        del.title = '이 리방 삭제';
+        del.addEventListener('click', (e) => {
+          e.stopPropagation();
+          if (!confirm(`${label} 기록을 삭제할까요?`)) return;
+          sessions.splice(idx, 1);
+          loadSessionToDay(selectedDateStr, Math.max(0, currentSessionIdx - 1));
+          saveStorage();
+          if (typeof renderDayDetail === 'function') renderDayDetail();
+          renderSessionTabs();
+        });
+        btn.appendChild(del);
+      }
+
+      btn.addEventListener('click', () => {
+        if (idx === currentSessionIdx) return;
+        syncActiveSessionToDay(selectedDateStr);
+        loadSessionToDay(selectedDateStr, idx);
+        if (typeof renderDayDetail === 'function') renderDayDetail();
+        renderSessionTabs();
+      });
+      bar.appendChild(btn);
+    });
+
+    const addBtn = document.createElement('button');
+    addBtn.type = 'button';
+    addBtn.className = 'session-add-btn';
+    addBtn.innerHTML = '<i class="fa-solid fa-plus"></i> 리방 추가';
+    addBtn.addEventListener('click', () => {
+      syncActiveSessionToDay(selectedDateStr);
+      sessions.push({
+        streamOn: '',
+        streamOff: '',
+        streamOffIsNextDay: false,
+        chzzkLink: '',
+        records: [],
+        timelines: []
+      });
+      loadSessionToDay(selectedDateStr, sessions.length - 1);
+      saveStorage();
+      if (typeof renderDayDetail === 'function') renderDayDetail();
+      renderSessionTabs();
+      if (typeof showToast === 'function') showToast(`${sessions.length}부(리방) 페이지가 추가되었습니다!`);
+    });
+    bar.appendChild(addBtn);
+  }
+
+  // 기존 saveStorage, renderDayDetail 래핑 (원본 코드 수정 없이 자동 동기화)
+  (function hookSessionLogic() {
+    if (typeof window.saveStorage === 'function' && !window.saveStorage._sessionHooked) {
+      const origSave = window.saveStorage;
+      const wrappedSave = function() {
+        if (typeof selectedDateStr !== 'undefined' && selectedDateStr) {
+          syncActiveSessionToDay(selectedDateStr);
+        }
+        return origSave.apply(this, arguments);
+      };
+      wrappedSave._sessionHooked = true;
+      window.saveStorage = wrappedSave;
+    }
+
+    if (typeof window.renderDayDetail === 'function' && !window.renderDayDetail._sessionHooked) {
+      const origRender = window.renderDayDetail;
+      const wrappedRender = function() {
+        const res = origRender.apply(this, arguments);
+        renderSessionTabs();
+        return res;
+      };
+      wrappedRender._sessionHooked = true;
+      window.renderDayDetail = wrappedRender;
+    }
+
+    if (typeof window.shiftDay === 'function' && !window.shiftDay._sessionHooked) {
+      const origShift = window.shiftDay;
+      const wrappedShift = function(dir) {
+        if (typeof selectedDateStr !== 'undefined' && selectedDateStr) {
+          syncActiveSessionToDay(selectedDateStr);
+        }
+        currentSessionIdx = 0;
+        return origShift.apply(this, arguments);
+      };
+      wrappedShift._sessionHooked = true;
+      window.shiftDay = wrappedShift;
+    }
+  })();
+</script>
+  
 </body>
 </html>
